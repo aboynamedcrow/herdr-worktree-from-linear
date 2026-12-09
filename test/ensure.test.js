@@ -47,6 +47,23 @@ test('a pane with the host token stops the open', async () => {
   assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
 });
 
+test('a pane that runs the host script without the token yet waits, then returns starting', async () => {
+  const hostRun = { foreground_processes: [{ pid: 9, name: 'node', argv: ['node', '/plugin/bin/slot-host.js'] }] };
+  const fake = herdr([
+    { pane_id: 'w9:p1', label: 'Orchestrator', cwd: '/wt/bit-1', info: shell },
+    { pane_id: 'w9:p3', label: 'Issue', cwd: '/plugin', info: hostRun },
+  ]);
+  let clock = 0;
+  const slept = [];
+  const result = await ensureHost(WS, {
+    env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => false,
+    now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; }, waitMs: 1000,
+  });
+  assert.deepEqual(result, { status: 'starting', paneId: 'w9:p3' });
+  assert.equal(slept.reduce((a, b) => a + b, 0), 1000);
+  assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
+});
+
 test('a stale Issue shell closes only when its label, the plugin root cwd and a lone shell all match', async (t) => {
   const root = tempDir(t, 'wfl-root-');
   const other = tempDir(t, 'wfl-other-');
