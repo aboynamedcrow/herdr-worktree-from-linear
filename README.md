@@ -345,13 +345,14 @@ The plugin owns one Issue pane in each task workspace. The pane runs the issue h
 - The plugin doesn't open a pane in a workspace that `agent-service-env` guards. Such a task reads Linear through `task-act`.
   A guard check that times out, or exits with a code other than 0 or 3, also stops the open. The plugin prints the reason.
 - The pane opens as a split below the orchestrator pane, in the tab whose label starts with `issueTabLabel`.
-  It doesn't take focus. The plugin then makes it 25% smaller.
+  It doesn't take focus. The plugin then moves the split from 0.5 to 0.75 of the tab height, so the pane gets half its first height.
+  The native resize is `untested`.
 - The plugin sets `HERDR_WFP_CWD` in the pane to the workspace checkout. The host reads its issue list from that checkout.
 
 Two calls for one workspace at the same time can open two panes (`untested`).
 
 `ensure-host`, `bin/show.js` and the startup hook don't use the key wrapper.
-Only the `host` entry runs inside it. `test/route-manifest.test.js` covers this.
+The `host` entry runs inside it, the same as the keyed actions and panes. `test/route-manifest.test.js` covers this.
 The `host` entry runs in a loop. Exit code 75 starts the host again. The host exits with 75 in two cases:
 
 - Its code changes on disk. The host checks every 60 s.
