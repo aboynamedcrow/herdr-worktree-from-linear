@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureHost } from '../lib/ensure.js';
+import { main as ensureHostMain } from '../bin/ensure-host.js';
 import { runCmd } from '../lib/exec.js';
 
 const WS = 'w9';
@@ -131,4 +132,21 @@ exit 1
   assert.equal(result.status, 'failed');
   assert.match(result.error, /guard check for w9 exited 1: MISSING LINEAR_KEY/);
   assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
+});
+
+test('ensure-host prints one line for each workspace, a missing tab label included', async () => {
+  const results = {
+    w1: { status: 'present', paneId: 'w1:p3' },
+    w2: { status: 'no-tab' },
+    w3: { status: 'failed', error: 'herdr is down' },
+  };
+  const lines = [];
+  const code = await ensureHostMain({
+    argv: ['--all'], env: {}, list: () => Object.keys(results), ensure: async (id) => results[id], log: (line) => lines.push(line),
+  });
+  assert.equal(code, 1);
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /w1: the Issue pane is w1:p3/);
+  assert.match(lines[1], /w2: .*doesn't set issueTabLabel/);
+  assert.match(lines[2], /w3: .*herdr is down/);
 });

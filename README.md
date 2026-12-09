@@ -331,6 +331,8 @@ The plugin owns one Issue pane in each task workspace. The pane runs the issue h
 | The `[[startup]]` hook | `node bin/ensure-host.js --all` | every workspace |
 | A delivery to a workspace without a host | the same steps, in `lib/slot.js` | that workspace |
 
+`bin/ensure-host.js` prints one line on stderr for each workspace with the result, and exits 1 when an open failed.
+
 `lib/ensure.js` has the steps. `test/ensure.test.js` covers the first three rules below.
 
 - A pane with the `wfl-host` token, or a pane that already runs `bin/slot-host.js`, stops the open.
