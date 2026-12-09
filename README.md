@@ -338,7 +338,7 @@ The plugin owns one Issue pane in each task workspace. The pane runs the issue h
 - A pane with the `wfl-host` token, or a pane that already runs `bin/slot-host.js`, stops the open.
 - An old Issue shell closes only when all three of these are true:
   - Its label starts with `Issue`.
-  - Its cwd is the plugin root.
+  - Its foreground cwd is the plugin root. Without a foreground cwd, its pane cwd counts.
   - Its only foreground process is a shell.
 
   The plugin never closes another pane.
