@@ -1,25 +1,18 @@
 #!/usr/bin/env node
-// The issue host, in the foreground of a pane you already have.
-//
-//   node <plugin>/bin/slot-host.js --pane "$HERDR_PANE_ID" --config-dir <dir> [--cwd <checkout>]
-//
-// Start it yourself in the pane your config names (issueTabLabel / issuePaneLabel), or
-// have your layout start it there. While it runs, picking a Linear issue shows that issue
-// here. `q` (or Ctrl-C) quits and gives the pane back to your shell.
-//
-// It is only ever started explicitly. Nothing in this plugin launches it, because
-// launching it would mean typing into somebody's shell — the exact thing this design
-// exists to avoid.
+// The issue host, in the plugin's `host` pane. Herdr starts it through the key wrapper in
+// herdr-plugin.toml, and `bin/ensure-host.js` opens that pane. The pane closes when this
+// process exits. Exit code 75 asks the wrapper loop to start it again.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { formatIssue, formatIssueList } from '../lib/render.js';
+import { formatIssueList } from '../lib/render.js';
 import { hold, showIssue, CLEAR } from '../lib/viewer.js';
-import { publishHost, resolveHostContext, spawnSyncExec, startHost, unpublishHost } from '../lib/host.js';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  RESTART_CODE, STAMP_MS, claimAuthRestart, codeStamp, resolveHostContext, spawnSyncExec, startHost,
+} from '../lib/host.js';
 import { listKeyAction, openInLinear } from '../lib/list-keys.js';
 
-const USAGE = 'usage: node bin/slot-host.js --pane PANE_ID --config-dir DIR [--cwd CHECKOUT]';
+const BASE_LABEL = 'Issue';
+const CLOSE_HINT = 'This pane stays open. Close it with the Herdr pane close key.';
 
 function ready(checkout) {
   return [
@@ -27,43 +20,34 @@ function ready(checkout) {
     'Linear issue host\n\n',
     `Ready in ${checkout}.\n`,
     'Pick a Linear issue (Worktree from Linear) and it will appear here.\n\n',
-    'r fetches now. q or Ctrl-C returns this pane to your shell.\n',
+    'r fetches now. j and k select. Enter opens the full view.\n',
   ].join('');
 }
 
-// Give the pane, its tokens and the socket back however this ends: q, Ctrl-C, the pane
-// closing, or a failed fetch. Injectable so main() can be called without taking over the
-// caller's process — the entrypoint installs the real ones.
 function installHandlers(cleanup) {
   process.on('exit', cleanup);
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
 }
 
 export async function main({
-  argv = process.argv.slice(2),
   env = process.env,
-  cwd = process.cwd(),
   install = installHandlers,
   start = startHost,
-  publish = publishHost,
-  unpublish = unpublishHost,
   exec = spawnSyncExec,
+  stamp = codeStamp,
+  every = setInterval,
+  exit = (code) => process.exit(code),
   show = showIssue,
   holdInput = hold,
   open = openInLinear,
   output = process.stdout,
 } = {}) {
-  const context = resolveHostContext(argv, env, cwd);
+  const context = resolveHostContext(env);
   if (!context.ok) {
-    process.stderr.write(`${context.error}\n${USAGE}\n`);
+    process.stderr.write(`${context.error}\n`);
     return 2;
   }
   const herdrBin = env.HERDR_BIN_PATH || 'herdr';
-  let baseLabel = 'Issue / Utility';
-  try {
-    const configured = JSON.parse(readFileSync(join(context.configDir, 'config.json'), 'utf8'));
-    if (typeof configured.issuePaneLabel === 'string' && configured.issuePaneLabel) baseLabel = configured.issuePaneLabel;
-  } catch { /* keep the Crew label */ }
   let host;
   let full = false;
   let fullId = null;
@@ -85,7 +69,7 @@ export async function main({
   const render = (view, onKey) => {
     if (view.selected !== labelId) {
       labelId = view.selected;
-      const label = `${baseLabel}${labelId ? ` · ${labelId}` : ''}`;
+      const label = `${BASE_LABEL}${labelId ? ` · ${labelId}` : ''}`;
       exec(herdrBin, ['pane', 'rename', context.paneId, label], { timeout: 5000 });
     }
     if (full) {
@@ -110,48 +94,32 @@ export async function main({
       : `${ready(context.checkout).slice(CLEAR.length)}${view.error ? `${view.error}\n` : ''}`);
   };
 
-  const started = await start({
+  const restart = () => {
+    host.close();
+    exit(RESTART_CODE);
+  };
+  host = start({
     paneId: context.paneId,
     configDir: context.configDir,
     checkout: context.checkout,
-    // Rendering happens in this process, from an issue this process fetched. A request
-    // asked for an identifier; it did not supply anything to run.
     onListUpdate: (view) => render(view, onKey),
-    listOptions: { herdrBin },
-    // The one-issue host uses this failure path. List mode keeps its last good data.
-    onFail: (identifier, reason) => {
-      process.stdout.write(CLEAR);
-      process.stdout.write(formatIssue({ identifier, error: reason }));
-      process.exit(1);
+    listOptions: {
+      herdrBin,
+      env,
+      onAuthFailure: () => { if (claimAuthRestart(env.HERDR_PLUGIN_STATE_DIR)) restart(); },
     },
   });
-  if (!started.ok) {
-    process.stderr.write(`${started.error}\n`);
-    return 1;
-  }
-  ({ host } = started);
-  // Both halves are bounded and neither can throw.
-  install(() => {
-    unpublish(host, { herdrBin });
-    host.close();
-  });
-
-  // Publishing is how the picker finds this host at all, so a host that cannot publish is
-  // not a usable host: say so and return the shell rather than sit here undiscoverable —
-  // and stop listening on the way out, rather than leaving a socket nobody can find.
-  const published = publish(host, { herdrBin });
-  if (!published.ok) {
-    process.stderr.write(`issue host could not publish itself on ${host.paneId}: ${published.error}\n`);
-    host.close();
-    return 1;
-  }
+  install(() => host.close());
+  const started = stamp();
+  const stampTimer = every(() => { if (stamp() !== started) restart(); }, STAMP_MS);
+  if (typeof stampTimer?.unref === 'function') stampTimer.unref();
 
   output.write(ready(host.checkout));
   function onKey(key) {
     const action = listKeyAction(key);
     if (action === 'refresh') { void host.refresh(); return; }
     if (full) {
-      if (action === 'full' || key === 0x1b) {
+      if (action === 'full' || action === 'quit' || key === 0x1b) {
         full = false;
         fullId = null;
         stopFull();
@@ -160,6 +128,7 @@ export async function main({
       } else if (action === 'open') open(shownIssue);
       return;
     }
+    if (action === 'quit') { output.write(`\n${CLOSE_HINT}\n`); return; }
     if (action === 'next') host.select(1);
     if (action === 'previous') host.select(-1);
     if (action === 'full') {
@@ -183,5 +152,8 @@ export async function main({
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
-  main().then((code) => { if (code !== 0) process.exit(code); });
+  main().then((code) => { if (code !== 0) process.exit(code); }, (error) => {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
+  });
 }

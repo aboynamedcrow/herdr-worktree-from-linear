@@ -1,13 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../lib/run.js';
 import { issueCache, loadListConfig } from '../lib/cache.js';
 import { plusFixture } from './support/plus-fixture.js';
-import { HOST_SCRIPT, checkoutDigest } from '../lib/hostwire.js';
 
 const SAMPLE_NODE = { identifier: 'BIT-1', title: 'Do it', branchName: 'tdi/bit-1-do-it', url: 'u', state: { name: 'Todo' }, assignee: { displayName: 'D' }, team: { key: 'BIT' } };
 const SAMPLE = JSON.stringify({ data: { issues: { nodes: [SAMPLE_NODE] } } });
@@ -110,7 +108,6 @@ const WS = 'w9';
 const TAB = 'w9:t1';
 const SLOT = 'w9:p2';
 const CHECKOUT = '/wt/bit-1';
-const INSTANCE = 'instance-token-0';
 const WORKTREE_OUT = JSON.stringify({ result: {
   type: 'worktree_created',
   workspace: { workspace_id: WS, active_tab_id: TAB, label: 'BIT-1', number: 1, focused: true, pane_count: 2, tab_count: 1, agent_status: 'unknown' },
@@ -118,61 +115,10 @@ const WORKTREE_OUT = JSON.stringify({ result: {
   root_pane: { pane_id: 'w9:p1', tab_id: TAB, workspace_id: WS, terminal_id: 't1', focused: true, agent_status: 'unknown', revision: 0, label: 'Orchestrator' },
   worktree: { branch: 'ingwon/bit-1-do-it', path: CHECKOUT, label: 'bit-1', is_bare: false, is_detached: false, is_prunable: false, is_linked_worktree: true },
 } });
-const SLOT_CONFIG = { showIssueDetails: true, issueTabLabel: 'Crew', issuePaneLabel: 'Issue / Utility', issueSlotSettleMs: 200, issueSlotPollMs: 200 };
+const SLOT_CONFIG = { showIssueDetails: true, issueTabLabel: 'Crew' };
 
-// A pane whose foreground process is an issue host. The pid is this test process: it is a
-// live node process, which is what the driver requires before it will talk to anything.
-const HOST_FRONT = {
-  pane_id: SLOT,
-  shell_pid: 42,
-  foreground_process_group_id: process.pid,
-  foreground_processes: [{
-    pid: process.pid,
-    name: 'node',
-    argv0: 'node',
-    argv: [process.execPath, HOST_SCRIPT, '--pane', SLOT, '--config-dir', '/cfg', '--cwd', CHECKOUT],
-  }],
-};
-// A slot with no host in it: a shell at what looks like an idle prompt.
-const SHELL_FRONT = { pane_id: SLOT, shell_pid: 42, foreground_process_group_id: 42, foreground_processes: [{ pid: 42, name: 'zsh', argv0: 'zsh', argv: ['-zsh'] }] };
-
-const hostTokens = (socketPath) => ({
-  'wfl-host-pid': String(process.pid),
-  'wfl-host-id': INSTANCE,
-  'wfl-host-sock': socketPath,
-  'wfl-host-cwd': checkoutDigest(CHECKOUT),
-});
-
-// A real unix socket speaking the host protocol, so run() reaches it the way it would
-// reach a host: over lib/hostwire.js, with no injection.
-async function hostServer(t, status = 'accepted') {
-  const dir = mkdtempSync(join(tmpdir(), 'wfl-run-host-'));
-  const socketPath = join(dir, 'h.sock');
-  const seen = [];
-  const server = createServer((conn) => {
-    let buffer = '';
-    conn.setEncoding('utf8');
-    conn.on('error', () => {});
-    conn.on('data', (chunk) => {
-      buffer += chunk;
-      const newline = buffer.indexOf('\n');
-      if (newline < 0) return;
-      const request = JSON.parse(buffer.slice(0, newline));
-      seen.push(request);
-      conn.end(`${JSON.stringify({
-        protocol: 'wfl-host-1', id: request.id, ok: true, status,
-        pane: request.pane, host: request.host, pid: request.pid, checkout: request.checkout,
-        issue: request.issue, detail: status,
-      })}\n`);
-    });
-  });
-  await new Promise((resolve) => server.listen(socketPath, resolve));
-  t.after(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { socketPath, seen };
-}
-
-// git answers plus a herdr that owns a laid-out Crew tab with one Issue / Utility slot.
-function slotExec({ worktreeExists = false, processInfo = HOST_FRONT, paneTokens = {} } = {}) {
+// git answers plus a herdr whose Crew tab holds the Issue pane. `hosted` sets the host token.
+function slotExec({ worktreeExists = false, hosted = true } = {}) {
   const calls = [];
   const options = [];
   const exec = (cmd, args = [], opts = {}) => {
@@ -187,22 +133,16 @@ function slotExec({ worktreeExists = false, processInfo = HOST_FRONT, paneTokens
     if (args[0] === 'pane' && args[1] === 'list') {
       return { status: 0, stdout: JSON.stringify({ result: { type: 'pane_list', panes: [
         { pane_id: 'w9:p1', tab_id: TAB, workspace_id: WS, terminal_id: 't1', focused: true, agent_status: 'unknown', revision: 0, label: 'Orchestrator' },
-        { pane_id: SLOT, tab_id: TAB, workspace_id: WS, terminal_id: 't2', focused: false, agent_status: 'unknown', revision: 0, label: 'Issue / Utility' },
+        { pane_id: SLOT, tab_id: TAB, workspace_id: WS, terminal_id: 't2', focused: false, agent_status: 'unknown', revision: 0, label: 'Issue',
+          tokens: hosted ? { 'wfl-host': '1' } : {} },
       ] } }), stderr: '' };
-    }
-    if (args[0] === 'pane' && args[1] === 'process-info') {
-      return { status: 0, stdout: JSON.stringify({ result: { type: 'pane_process_info', process_info: processInfo } }), stderr: '' };
-    }
-    if (args[0] === 'pane' && args[1] === 'get') {
-      return { status: 0, stdout: JSON.stringify({ result: { type: 'pane_info', pane: {
-        pane_id: SLOT, tab_id: TAB, workspace_id: WS, terminal_id: 't2', focused: false,
-        agent_status: 'unknown', revision: 0, label: 'Issue / Utility', tokens: paneTokens,
-      } } }), stderr: '' };
     }
     return { status: 0, stdout: '', stderr: '' };
   };
   return { exec, calls, options };
 }
+
+const deliveries = (calls) => calls.filter((c) => c[1] === 'pane' && c[2] === 'report-metadata');
 
 // Nothing this plugin runs may write to a terminal or rearrange a layout.
 const FORBIDDEN = ['run', 'send-input', 'send-keys', 'paste', 'split', 'swap', 'move', 'resize', 'zoom', 'close'];
@@ -212,88 +152,69 @@ function assertReadOnly(calls) {
   }
 }
 
-async function runWithSlot(dir, { exec, select = async (list) => list[0], log = () => {}, socketPath } = {}) {
+async function runWithSlot(dir, { exec, select = async (list) => list[0], log = () => {}, deliver } = {}) {
   return run({
     env: {
       HERDR_PLUGIN_CONFIG_DIR: dir, HERDR_WFP_CWD: '/repo', HERDR_BIN_PATH: 'herdr',
-      HERDR_PLUGIN_ID: 'tdi.worktree-from-linear', HERDR_SOCKET_PATH: socketPath,
+      HERDR_PLUGIN_ID: 'tdi.worktree-from-linear',
     },
     exec,
+    ...(deliver ? { deliver } : {}),
     fetchFn: sampleFetch,
     select,
     log,
   });
 }
 
-test('run hands the issue to the host in the configured slot of the new workspace', async (t) => {
+test('run sets the show token on the Issue host of the new workspace', async () => {
   const dir = keyDir(SLOT_CONFIG);
-  const host = await hostServer(t);
-  const { exec, calls } = slotExec({ paneTokens: hostTokens(host.socketPath) });
+  const { exec, calls } = slotExec();
   const logs = [];
   assert.equal(await runWithSlot(dir, { exec, log: (m) => logs.push(m) }), 0);
-  // The host was asked, over its own socket, for exactly the issue that was picked.
-  assert.equal(host.seen.length, 1, JSON.stringify(logs));
-  assert.equal(host.seen[0].op, 'show');
-  assert.equal(host.seen[0].issue, 'BIT-1');
-  assert.equal(host.seen[0].pane, SLOT);
-  assert.equal(host.seen[0].checkout, CHECKOUT);
+  const writes = deliveries(calls);
+  assert.equal(writes.length, 1, JSON.stringify(logs));
+  assert.equal(writes[0][3], SLOT);
+  assert.ok(writes[0].includes('wfl-show=BIT-1'));
   assert.equal(logs.some((m) => /not delivered/.test(m)), false, logs.join(' | '));
   assertReadOnly(calls);
   // The workspace id comes from the worktree reply, never from whoever has focus.
-  for (const c of calls.filter((x) => ['pane', 'tab'].includes(x[1]) && x[2] === 'list')) assert.ok(c.includes(WS));
+  for (const c of calls.filter((x) => x[1] === 'pane' && x[2] === 'list')) assert.ok(c.includes(WS));
   assert.equal(calls.some((c) => c[2] === 'current'), false);
   rmSync(dir, { recursive: true, force: true });
 });
 
 // The old behavior skipped re-opens because it added a pane every time. Delivery targets
-// a slot that is already there, so a re-open is exactly as valid as a fresh create.
-test('run also delivers when an existing worktree is re-opened', async (t) => {
+// a pane that is already there, so a re-open is exactly as valid as a fresh create.
+test('run also delivers when an existing worktree is re-opened', async () => {
   const dir = keyDir(SLOT_CONFIG);
-  const host = await hostServer(t);
-  const { exec, calls } = slotExec({ worktreeExists: true, paneTokens: hostTokens(host.socketPath) });
+  const { exec, calls } = slotExec({ worktreeExists: true });
   assert.equal(await runWithSlot(dir, { exec }), 0);
   assert.ok(calls.some((c) => c.includes('apply-worktree')), 'shared policy applies the existing checkout');
-  assert.equal(host.seen.length, 1, 'the issue was still delivered');
+  assert.equal(deliveries(calls).length, 1, 'the issue was still delivered');
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('run never splits, swaps, moves, resizes or types to show the issue', async (t) => {
+// The worktree is already right, so only the issue view is skipped.
+test('a failed delivery leaves the worktree alone and reports why', async () => {
   const dir = keyDir(SLOT_CONFIG);
-  const host = await hostServer(t);
-  const { exec, calls } = slotExec({ paneTokens: hostTokens(host.socketPath) });
-  assert.equal(await runWithSlot(dir, { exec }), 0);
-  assertReadOnly(calls);
-  assert.equal(calls.some((c) => c[1] === 'plugin' && c[2] === 'pane'), false, 'no plugin pane is opened');
-  rmSync(dir, { recursive: true, force: true });
-});
-
-// The worktree and its layout are already right; only the issue view is skipped.
-test('a slot with no host leaves the worktree alone and says how to start one', async () => {
-  const dir = keyDir(SLOT_CONFIG);
-  const { exec, calls, options } = slotExec({ processInfo: SHELL_FRONT });
+  const { exec, calls, options } = slotExec({ hosted: false });
   const logs = [];
-  assert.equal(await runWithSlot(dir, { exec, log: (m) => logs.push(m) }), 0);
+  const deliver = async (workspaceId, identifier) => {
+    assert.equal(workspaceId, WS);
+    assert.equal(identifier, 'BIT-1');
+    return { ok: false, error: `the Issue pane in ${WS} didn't start within 10000 ms` };
+  };
+  assert.equal(await runWithSlot(dir, { exec, log: (m) => logs.push(m), deliver }), 0);
   assert.ok(logs.some((m) => /created worktree for BIT-1/.test(m)), 'the worktree still succeeded');
-  assert.ok(logs.some((m) => /not running the issue host/.test(m)), 'and said why');
-  assert.ok(logs.some((m) => /start it there with: node .*slot-host\.js --pane w9:p2/.test(m)), logs.join(' | '));
+  assert.ok(logs.some((m) => /not delivered: the Issue pane in w9/.test(m)), logs.join(' | '));
   assertReadOnly(calls);
-  // Every herdr call delivery makes has a bound, the notification that reports the failure
-  // included: a server that accepts a command and never answers cannot hold the picker open.
+  // The notification that reports the failure has a bound: a server that accepts a command
+  // and never answers cannot hold the picker open.
   for (const [i, call] of calls.entries()) {
-    if (call[0] !== 'herdr' || !['pane', 'tab', 'notification'].includes(call[1])) continue;
+    if (call[0] !== 'herdr' || call[1] !== 'notification') continue;
     assert.equal(typeof options[i].timeout, 'number', `${call.join(' ')} was spawned with no timeout`);
   }
   assert.ok(calls.some((c) => c[1] === 'notification'), 'the failure was notified');
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test('showIssueDetails without configured slot labels reports instead of guessing one', async () => {
-  const dir = keyDir({ showIssueDetails: true });
-  const { exec, calls } = slotExec();
-  const logs = [];
-  assert.equal(await runWithSlot(dir, { exec, log: (m) => logs.push(m) }), 0);
-  assert.ok(logs.some((m) => /issueTabLabel and issuePaneLabel/.test(m)));
-  assert.equal(calls.some((c) => c[1] === 'pane' || c[1] === 'tab'), false, 'no inventory was even attempted');
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -303,39 +224,6 @@ test('run does NOT touch the slot unless showIssueDetails is set', async () => {
   assert.equal(await runWithSlot(dir, { exec }), 0);
   assert.equal(calls.some((c) => c[1] === 'pane' || c[1] === 'tab'), false);
   rmSync(dir, { recursive: true, force: true });
-});
-
-// run() has to hand the socket herdr injected down to delivery: focusing an exact pane
-// has no CLI, so without it a repeat delivery could not focus anything.
-test('a repeat delivery leaves the current pane focused', async (t) => {
-  const dir = keyDir(SLOT_CONFIG);
-  const host = await hostServer(t, 'showing');
-  const seen = [];
-  const socketDir = mkdtempSync(join(tmpdir(), 'wfl-run-sock-'));
-  const socketPath = join(socketDir, 's');
-  const server = createServer((conn) => {
-    let buffer = '';
-    conn.setEncoding('utf8');
-    conn.on('data', (chunk) => {
-      buffer += chunk;
-      const newline = buffer.indexOf('\n');
-      if (newline < 0) return;
-      const request = JSON.parse(buffer.slice(0, newline));
-      seen.push(request);
-      conn.write(`${JSON.stringify({ id: request.id, result: { type: 'pane_info', pane: { pane_id: request.params.pane_id } } })}\n`);
-    });
-    conn.on('error', () => {});
-  });
-  t.after(() => { server.close(); rmSync(socketDir, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); });
-  await new Promise((resolve) => server.listen(socketPath, resolve));
-
-  const { exec, calls } = slotExec({ paneTokens: hostTokens(host.socketPath) });
-  const logs = [];
-  assert.equal(await runWithSlot(dir, { exec, log: (m) => logs.push(m), socketPath }), 0);
-  assert.deepEqual(seen, []);
-  assert.equal(host.seen.length, 1, 'the host confirmed it is showing the issue');
-  assertReadOnly(calls);
-  assert.equal(logs.some((m) => /not delivered/.test(m)), false, logs.join(' | '));
 });
 
 test('cancelling changes nothing: no worktree, no inventory, no input', async () => {
@@ -524,10 +412,9 @@ test('Esc keeps the cancel result and skips lookup', async (t) => {
 });
 
 async function showHere(t, { hostless = false } = {}) {
-  const dir = keyDir({ ...SLOT_CONFIG, showIssueDetails: false, issueSlotSettleMs: 20, issueSlotPollMs: 20 });
+  const dir = keyDir({ ...SLOT_CONFIG, showIssueDetails: false });
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const host = await hostServer(t);
-  const fake = slotExec({ paneTokens: hostTokens(host.socketPath), ...(hostless ? { processInfo: SHELL_FRONT } : {}) });
+  const fake = slotExec({ hosted: !hostless });
   const logs = [];
   const cacheEnv = { HOME: dir };
   const loaded = loadListConfig(dir, '/repo', cacheEnv);
@@ -556,26 +443,28 @@ async function showHere(t, { hostless = false } = {}) {
       return issues[0];
     },
     selectWorktree: () => assert.fail('show must not choose a worktree'), log: (m) => logs.push(m),
+    ...(hostless ? { deliver: async () => ({ ok: false, error: 'no issue host in w9' }) } : {}),
   });
   assert.equal(listFetches, 1);
-  return { code, logs, calls: fake.calls, host };
+  return { code, logs, calls: fake.calls };
 }
 
 test('show uses the cached row without an extra read and respects showIssueDetails false', async (t) => {
   const result = await showHere(t);
   assert.equal(result.code, 0, result.logs.join('\n'));
-  assert.equal(result.host.seen.length, 1);
-  assert.equal(result.host.seen[0].pane, SLOT);
-  assert.equal(result.host.seen[0].issue, 'BIT-1');
+  const writes = deliveries(result.calls);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][3], SLOT);
+  assert.ok(writes[0].includes('wfl-show=BIT-1'));
   assert.ok(result.calls.some((call) => call[1] === 'workspace' && call[2] === 'get' && call[3] === WS));
 });
 
 test('show delivery failure logs, notifies and returns 1', async (t) => {
   const result = await showHere(t, { hostless: true });
   assert.equal(result.code, 1);
-  assert.ok(result.logs.some((message) => /not delivered.*not running the issue host/.test(message)));
+  assert.ok(result.logs.some((message) => /not delivered: no issue host in w9/.test(message)));
   assert.ok(result.calls.some((call) => call[1] === 'notification' && call.includes(result.logs[0])));
-  assert.equal(result.host.seen.length, 0);
+  assert.equal(deliveries(result.calls).length, 0);
 });
 
 test('show rejects a missing or bad workspace before opening the picker', async () => {

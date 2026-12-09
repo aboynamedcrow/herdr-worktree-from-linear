@@ -1,6 +1,6 @@
 id = "tdi.worktree-from-linear"
 name = "Worktree from Linear"
-version = "0.6.0"
+version = "0.7.0"
 min_herdr_version = "0.9.0"
 description = "Create a git worktree from a Linear issue and open it as a workspace"
 platforms = ["linux", "macos"]
@@ -23,6 +23,12 @@ title = "Show Linear issue here"
 contexts = ["workspace", "tab", "pane"]
 command = ["sh", "-c", "exec \"$HOME/dot/bin/agent-service-env\" run --inherit linear-ember,linear-hsys -- \"$@\"", "linear-route", "node", "bin/open.js", "--show"]
 
+[[actions]]
+id = "host"
+title = "Open the Issue pane here"
+contexts = ["workspace", "tab", "pane"]
+command = ["node", "bin/ensure-host.js"]
+
 [[panes]]
 id = "picker"
 title = "Pick a Linear issue"
@@ -34,3 +40,12 @@ id = "issue"
 title = "Linear issue"
 placement = "split"
 command = ["sh", "-c", "exec \"$HOME/dot/bin/agent-service-env\" run --inherit linear-ember,linear-hsys -- \"$@\"", "linear-route", "node", "bin/issue.js"]
+
+[[panes]]
+id = "host"
+title = "Issue"
+placement = "split"
+command = ["sh", "-c", "while :; do \"$HOME/dot/bin/agent-service-env\" run --inherit linear-ember,linear-hsys -- \"$@\"; [ $? -eq 75 ] || break; done", "linear-route", "node", "bin/slot-host.js"]
+
+[[startup]]
+command = ["node", "bin/ensure-host.js", "--all"]

@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  callJson, callVoid, focusPane, notificationArgs, paneFocusRequest, paneGetArgs, paneListArgs,
-  paneProcessInfoArgs, readFocusReply, reportMetadataArgs, tabListArgs,
+  callJson, callVoid, getPane, notificationArgs, paneGetArgs, paneGetRequest, paneListArgs,
+  paneProcessInfoArgs, readPaneReply, reportMetadataArgs, tabListArgs,
 } from '../lib/native.js';
 
 const metadata = () => reportMetadataArgs('w9:p2', 'src', { a: '1' });
@@ -82,28 +82,27 @@ test('a caller deadline is handed to the subprocess, and a timeout says so', () 
 });
 
 // ---------------------------------------------------------------------------
-// pane.focus over the socket
+// pane.get over the socket
 
-test('paneFocusRequest names the pane and carries a unique id', () => {
-  const first = paneFocusRequest('w9:p2');
-  assert.equal(first.method, 'pane.focus');
+test('paneGetRequest names the pane and carries a unique id', () => {
+  const first = paneGetRequest('w9:p2');
+  assert.equal(first.method, 'pane.get');
   assert.deepEqual(first.params, { pane_id: 'w9:p2' });
-  assert.notEqual(paneFocusRequest('w9:p2').id, first.id, 'ids do not repeat within a process');
+  assert.notEqual(paneGetRequest('w9:p2').id, first.id, 'ids do not repeat within a process');
 });
 
-test('readFocusReply accepts only an answer to this request about this pane', () => {
+test('readPaneReply accepts only an answer to this request about this pane', () => {
   const good = JSON.stringify({ id: 'r1', result: { type: 'pane_info', pane: { pane_id: 'w9:p2' } } });
-  assert.equal(readFocusReply(good, 'r1', 'w9:p2').ok, true);
+  assert.equal(readPaneReply(good, 'r1', 'w9:p2').ok, true);
   // Someone else's reply on a shared connection is not this request's answer.
-  assert.match(readFocusReply(good, 'r2', 'w9:p2').error, /replied to "r1"/);
-  // The server says which pane it actually focused; a different one means we did not
-  // focus what we asked for.
-  assert.match(readFocusReply(good, 'r1', 'w9:p9').error, /focused w9:p2, not w9:p9/);
-  assert.match(readFocusReply(JSON.stringify({ id: 'r1', error: { code: 'pane_not_found', message: 'pane w9:p2 not found' } }), 'r1', 'w9:p2').error,
+  assert.match(readPaneReply(good, 'r2', 'w9:p2').error, /replied to "r1"/);
+  // A reply about a different pane is not the pane this host asked about.
+  assert.match(readPaneReply(good, 'r1', 'w9:p9').error, /answered about w9:p2, not w9:p9/);
+  assert.match(readPaneReply(JSON.stringify({ id: 'r1', error: { code: 'pane_not_found', message: 'pane w9:p2 not found' } }), 'r1', 'w9:p2').error,
     /failed: pane_not_found: pane w9:p2 not found/);
-  assert.match(readFocusReply(JSON.stringify({ id: 'r1', result: { type: 'ok' } }), 'r1', 'w9:p2').error, /no pane/);
-  assert.match(readFocusReply('not json', 'r1', 'w9:p2').error, /unparseable/);
-  assert.match(readFocusReply('[]', 'r1', 'w9:p2').error, /no reply object/);
+  assert.match(readPaneReply(JSON.stringify({ id: 'r1', result: { type: 'ok' } }), 'r1', 'w9:p2').error, /no pane/);
+  assert.match(readPaneReply('not json', 'r1', 'w9:p2').error, /unparseable/);
+  assert.match(readPaneReply('[]', 'r1', 'w9:p2').error, /no reply object/);
 });
 
 // A real unix socket, spoken to exactly the way herdr's own plugin clients speak to it:
@@ -128,63 +127,63 @@ function socketServer(t, handler) {
   return new Promise((resolve) => server.listen(path, () => resolve(path)));
 }
 
-test('focusPane focuses an exact pane over a real socket', async (t) => {
+test('getPane reads an exact pane over a real socket', async (t) => {
   const seen = [];
   const path = await socketServer(t, (request, conn) => {
     seen.push(request);
-    conn.write(`${JSON.stringify({ id: request.id, result: { type: 'pane_info', pane: { pane_id: request.params.pane_id, label: 'Issue / Utility' } } })}\n`);
+    conn.write(`${JSON.stringify({ id: request.id, result: { type: 'pane_info', pane: { pane_id: request.params.pane_id, label: 'Issue' } } })}\n`);
   });
-  const out = await focusPane('w9:p2', { socketPath: path });
+  const out = await getPane('w9:p2', { socketPath: path });
   assert.equal(out.ok, true);
   assert.equal(out.pane.pane_id, 'w9:p2');
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].method, 'pane.focus');
+  assert.equal(seen[0].method, 'pane.get');
   assert.deepEqual(seen[0].params, { pane_id: 'w9:p2' });
   assert.equal(typeof seen[0].id, 'string');
 });
 
-test('focusPane surfaces a server error rather than reporting success', async (t) => {
+test('getPane surfaces a server error rather than reporting success', async (t) => {
   const path = await socketServer(t, (request, conn) => {
     conn.write(`${JSON.stringify({ id: request.id, error: { code: 'pane_not_found', message: 'pane w9:p2 not found' } })}\n`);
   });
-  const out = await focusPane('w9:p2', { socketPath: path });
+  const out = await getPane('w9:p2', { socketPath: path });
   assert.equal(out.ok, false);
   assert.match(out.error, /pane_not_found/);
 });
 
-test('focusPane rejects a reply about a different pane', async (t) => {
+test('getPane rejects a reply about a different pane', async (t) => {
   const path = await socketServer(t, (request, conn) => {
     conn.write(`${JSON.stringify({ id: request.id, result: { type: 'pane_info', pane: { pane_id: 'w9:p7' } } })}\n`);
   });
-  assert.match((await focusPane('w9:p2', { socketPath: path })).error, /focused w9:p7, not w9:p2/);
+  assert.match((await getPane('w9:p2', { socketPath: path })).error, /answered about w9:p7, not w9:p2/);
 });
 
-test('focusPane rejects a reply carrying another request id', async (t) => {
+test('getPane rejects a reply carrying another request id', async (t) => {
   const path = await socketServer(t, (_request, conn) => {
     conn.write(`${JSON.stringify({ id: 'someone-else', result: { type: 'pane_info', pane: { pane_id: 'w9:p2' } } })}\n`);
   });
-  assert.match((await focusPane('w9:p2', { socketPath: path })).error, /replied to "someone-else"/);
+  assert.match((await getPane('w9:p2', { socketPath: path })).error, /replied to "someone-else"/);
 });
 
-test('focusPane gives up on a server that accepts and never answers', async (t) => {
+test('getPane gives up on a server that accepts and never answers', async (t) => {
   const path = await socketServer(t, () => { /* deliberately silent */ });
   const started = Date.now();
-  const out = await focusPane('w9:p2', { socketPath: path, timeoutMs: 150 });
+  const out = await getPane('w9:p2', { socketPath: path, timeoutMs: 150 });
   assert.equal(out.ok, false);
   assert.match(out.error, /timed out after 150ms/);
   assert.ok(Date.now() - started < 5000, 'returned on the deadline, not on the default');
 });
 
-test('focusPane reports a closed or unreachable socket instead of hanging', async (t) => {
+test('getPane reports a closed or unreachable socket instead of hanging', async (t) => {
   const path = await socketServer(t, (_request, conn) => conn.end());
-  assert.match((await focusPane('w9:p2', { socketPath: path })).error, /closed before replying/);
-  const missing = await focusPane('w9:p2', { socketPath: join(tmpdir(), 'wfl-no-such-socket') });
+  assert.match((await getPane('w9:p2', { socketPath: path })).error, /closed before replying/);
+  const missing = await getPane('w9:p2', { socketPath: join(tmpdir(), 'wfl-no-such-socket') });
   assert.equal(missing.ok, false);
   assert.match(missing.error, /socket error|could not be opened/);
 });
 
-test('focusPane refuses when herdr injected no socket path', async () => {
-  const out = await focusPane('w9:p2', {});
+test('getPane refuses when herdr injected no socket path', async () => {
+  const out = await getPane('w9:p2', {});
   assert.equal(out.ok, false);
   assert.match(out.error, /HERDR_SOCKET_PATH is not set/);
 });

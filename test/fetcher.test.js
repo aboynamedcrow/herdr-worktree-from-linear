@@ -2,7 +2,7 @@
 // a fake clock, and a Linear stand-in the test can hold open.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSharedFetcher } from '../lib/fetcher.js';
@@ -59,7 +59,7 @@ async function tickTo(fetcher, clock, time) {
 function hostAt({ dir, pid, clock, live, linear, alive = (value) => live.has(value), wants = ['IC-1'] }) {
   const changes = [];
   const fetcher = createSharedFetcher({
-    configDir: '/cfg', checkout: `/worktree-${pid}`, env: {}, dir, pid, instance: `i${pid}`,
+    configDir: '/cfg', checkout: `/worktree-${pid}`, env: { LINEAR_API_KEY: 'test-key' }, dir, pid, instance: `i${pid}`,
     now: () => clock.time, alive, watch: () => null,
     load: () => ({ linearApiKey: 'secret' }), probe: linear.probe, fetchBatch: linear.fetchBatch,
     onChange: (snapshot) => changes.push(snapshot),
@@ -204,4 +204,26 @@ test('two followers that read the same stale lock: the second keeps the fresh lo
   await c.fetcher.step();
   assert.equal(c.fetcher.role(), 'follower');
   assert.equal(c.fetcher.snapshot().issues.get('IC-1').title, 'one');
+});
+
+test('a host without every configured key name stays a follower and never takes the lock', async (t) => {
+  const dir = sharedDir(t);
+  const cfg = mkdtempSync(join(tmpdir(), 'wfl-fetcher-cfg-'));
+  t.after(() => rmSync(cfg, { recursive: true, force: true }));
+  writeFileSync(join(cfg, 'config.json'), JSON.stringify({
+    linearApiKeyEnvByTeam: { IC: 'KEY_EMBER', ENG: 'KEY_HSYS' }, linearApiKeyEnvDefault: 'KEY_EMBER',
+  }));
+  const clock = { time: 1000 };
+  const linear = linearStub();
+  const fetcher = createSharedFetcher({
+    configDir: cfg, checkout: '/worktree', env: { KEY_EMBER: 'set' }, dir, pid: 41, instance: 'i41',
+    now: () => clock.time, alive: () => true, watch: () => null,
+    load: () => ({ linearApiKey: 'secret' }), probe: linear.probe, fetchBatch: linear.fetchBatch,
+  });
+  t.after(() => fetcher.close());
+  fetcher.setWants(new Map([['IC-1', 300000]]));
+  await fetcher.step(true);
+  assert.equal(fetcher.role(), 'follower');
+  assert.equal(existsSync(join(dir, 'leader.json')), false);
+  assert.deepEqual(linear.log, []);
 });

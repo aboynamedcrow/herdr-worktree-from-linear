@@ -47,7 +47,6 @@ herdr plugin install tdi/herdr-worktree-from-linear
   "fzfLayout": "down",
   "showIssueDetails": true,
   "issueTabLabel": "Work",
-  "issuePaneLabel": "Issue",
   "popupWidth": "80%",
   "popupHeight": "70%"
 }
@@ -109,21 +108,10 @@ herdr plugin install tdi/herdr-worktree-from-linear
   `"top"` puts it at the top. The issue picker fills its pane with `--height=100%`.
   The worktree choice picker keeps its adaptive height, capped at 40% of the pane.
 - `showIssueDetails`: optional. When `true`, opening a worktree also shows the
-  picked issue's details in a pane your layout already provides (see below).
-  Default `false`, and it needs `issueTabLabel` and `issuePaneLabel`.
-- `issueTabLabel` / `issuePaneLabel`: the tab label, and the pane label inside
-  that tab, that name the slot the issue view is delivered to. There is no
-  default for either: the plugin will not guess which of your panes it is. Both
-  must match your layout exactly, and both must be unique. A renamed or
-  duplicated label is reported rather than resolved.
-- `issueSlotSettleMs` / `issueSlotPollMs`: how long to wait for a layout that
-  is still being applied, and how often to look. Defaults `5000` and `200`
-  milliseconds. The wait is always finite, and each `herdr` command it runs is
-  given what is left of it as its own timeout.
-- `issueSlotCommandMs`: the bound on every `herdr` command run after the layout
-  has settled, and on the host socket call. Default `5000`
-  milliseconds. A herdr that accepts a command and never answers cannot hold the
-  picker open.
+  picked issue in the workspace's Issue pane (see "The Issue pane"). Default `false`.
+- `issueTabLabel`: the start of the label of the tab that holds the Issue pane, such as
+  `"Crew"`. The plugin doesn't have a default. Without it, the plugin doesn't open an
+  Issue pane, and a delivery to a workspace without a host fails.
 - `popupWidth` / `popupHeight`: size of the `popup` placement, as a percentage
   (`"80%"`) or a terminal-cell count (`120`). Only used when `placement` is
   `popup`. Defaults `80%` × `70%`.
@@ -295,9 +283,10 @@ The action uses the original invoking pane and checkout, even if another client 
 Choose `Show Linear issue here` from the action menu.
 You can also bind `tdi.worktree-from-linear.show` with `type = "plugin_action"`.
 Select an issue or type an ID in the same picker.
-The action sends it to the configured Issue / Utility pane in the invoking workspace.
-It creates no worktree. It works with `showIssueDetails: false`.
-The workspace must have native checkout provenance and a running issue host in the configured slot.
+The action sends it to the Issue pane of the invoking workspace.
+When that workspace doesn't have an Issue pane, the action opens one first.
+It doesn't create a worktree. It works with `showIssueDetails: false`.
+The workspace must have native checkout provenance.
 The action checks the invoking workspace before it opens the picker.
 A delivery failure prints a message, sends a notification, and returns status 1.
 
@@ -326,17 +315,52 @@ This prevents the task from using this plugin's paths for bootstrap preparation.
 The task inherits all other environment variables, including the socket path and named Linear keys.
 The picker sets `HERDR_ENV=1` and sets `HERDR_PANE_ID` to the original invoking pane.
 The task reads the Linear key by name. It inherits `TASK_LINEAR_KEY_ENV` when you set it.
-The picker adds no key value to command arguments.
+The picker doesn't add a key value to command arguments.
 The `Worktree from Linear issue` action keeps its existing behavior.
 
-### The issue slot
+### The Issue pane
 
-With `showIssueDetails: true`, opening a worktree (freshly created or re-opened) also
-shows the picked issue in a pane your layout provides.
-The pane has the label `issuePaneLabel` in the tab with label `issueTabLabel`.
-The workspace comes from herdr’s worktree reply. The plugin fetches the details from Linear with your key.
-It shows the identifier, title, state, assignee, priority, estimate, project, cycle, labels, and description.
-It also shows comment threads oldest-first. No extra CLI is needed.
+The plugin owns one Issue pane in each task workspace. The pane runs the issue host,
+`bin/slot-host.js`, from the `host` entry in `herdr-plugin.toml`.
+
+`bin/ensure-host.js` opens the pane. These start it:
+
+| Caller | Command | Scope |
+|---|---|---|
+| The action `Open the Issue pane here` (`tdi.worktree-from-linear.host`) | `node bin/ensure-host.js` | the invoking workspace |
+| The `[[startup]]` hook | `node bin/ensure-host.js --all` | every workspace |
+| A delivery to a workspace without a host | the same steps, in `lib/slot.js` | that workspace |
+
+`lib/ensure.js` has the steps. `test/ensure.test.js` covers the first three rules below.
+
+- A pane with the `wfl-host` token, or a pane that already runs `bin/slot-host.js`, stops the open.
+- An old Issue shell closes only when all three of these are true:
+  - Its label starts with `Issue`.
+  - Its cwd is the plugin root.
+  - Its only foreground process is a shell.
+
+  The plugin never closes another pane.
+- The plugin doesn't open a pane in a workspace that `agent-service-env` guards. Such a task reads Linear through `task-act`.
+- The pane opens as a split below the orchestrator pane, in the tab whose label starts with `issueTabLabel`.
+  It doesn't take focus. The plugin then makes it 25% smaller.
+- The plugin sets `HERDR_WFP_CWD` in the pane to the workspace checkout. The host reads its issue list from that checkout.
+
+Two calls for one workspace at the same time can open two panes (`untested`).
+
+`ensure-host`, `bin/show.js` and the startup hook don't use the key wrapper.
+Only the `host` entry runs inside it. `test/route-manifest.test.js` covers this.
+The `host` entry runs in a loop. Exit code 75 starts the host again. The host exits with 75 in two cases:
+
+- Its code changes on disk. The host checks every 60 s.
+- Linear answers 401. This restart happens at most once per 10 min for each plugin state directory.
+
+The loop restart is `untested` in a native pane.
+
+With `showIssueDetails: true`, opening a worktree also shows the picked issue in that
+pane. The workspace comes from herdr's worktree reply. The host fetches the details from
+Linear with your key. It shows the identifier, title, state, assignee, priority,
+estimate, project, cycle, labels, and description. It also shows comment threads
+oldest-first. No extra CLI is needed.
 
 The host reads the task worktree's repeated `harkness.issues` Git config key every two
 seconds. Set one Linear ID per value in `config.worktree`. IDs use the form `IC-421`.
@@ -350,19 +374,19 @@ owns the writes. No native test covers the managed key.
 
 One pane lists all IDs in config order. The selected issue's details appear below the
 list. The list row stays visible when there is one issue. Press `j` or `k` to select an
-issue. Press Enter for its full view. Press Enter or Esc to return to the list. Press `o`
-to open the shown issue in Linear. Press `r` to fetch the shown issues now, in the list
-and in the full view. Press `q` to return to the shell. The host names its
-own pane with the selected ID. It creates no pane.
+issue. Press Enter for its full view. Press Enter, Esc or `q` to return to the list.
+Press `o` to open the shown issue in Linear. Press `r` to fetch the shown issues now,
+in the list and in the full view. In the list, `q` prints a hint and the host stays.
+Close the pane with the Herdr pane close key. The host names its own pane
+`Issue · <selected ID>`.
 The full view redraws when its issue changed in Linear. It clears the screen and the
 scrollback first, the same way it does when it opens.
 The full view follows a new selection and stops the previous render.
 It shows loading text until the new issue's details arrive. The new issue uses the full view's fetch rate.
 If the selection becomes empty, the host returns to the list or ready text.
-Enter or Esc still returns to the list. Press `o` to open the new issue in Linear.
 A failed request keeps the last good details and shows a short error.
 The host selects a delivered ID outside the list until the list changes.
-Native pane behavior is untested.
+`test/slot-host.test.js` covers the keys in a pty. Native pane behavior is `untested`.
 
 #### One Linear fetcher per Mac
 
@@ -373,11 +397,15 @@ leader is one of the hosts, and the fetcher ends with the last host.
 The hosts meet in a private directory with mode `0700`. The host takes the first of these:
 
 1. `$WFL_SHARED_DIR`, when set. It must be an absolute path.
-2. `$XDG_RUNTIME_DIR/wfl-fetch`, when that runtime directory exists and is yours.
-3. `wfl-fetch` in the system temporary directory.
+2. `$XDG_RUNTIME_DIR/wfl-fetch-v2`, when that runtime directory exists and is yours.
+3. `wfl-fetch-v2` in the system temporary directory.
 
 A host that cannot create or trust that directory fetches on its own. Its error line
 shows `Fetcher: private, <reason>`.
+
+A host that doesn't have every configured key name in its environment stays a
+follower. It never takes the lock. A `linearApiKey` in `config.json` counts as every
+key. `test/fetcher.test.js` covers this.
 
 | File | Writer | Content |
 |---|---|---|
@@ -434,71 +462,33 @@ that finds a changed ID, or an ID with no cache entry, adds one full request per
 credential. Each ID that the team key filter misses adds one lookup per probe. Before
 this fetcher, each host fetched every minute: 8 hosts cost 480 requests per hour.
 
-**You start the viewer yourself.** In the pane you picked, run:
+#### How an issue reaches the host
 
-```bash
-node <plugin-dir>/bin/slot-host.js --pane "$HERDR_PANE_ID" \
-  --config-dir "$(herdr plugin config-dir tdi.worktree-from-linear)"
-```
+The host sets the token `wfl-host=1` on its own pane. A delivery finds the pane with that
+token in the target workspace. It then sets `wfl-show=<ID>` on that pane with
+`herdr pane report-metadata`. The host reads its own pane every 2 s, after the list read.
+When `wfl-show` is set, the host clears it and selects that ID.
+`test/slot.test.js` and `test/list-mode.test.js` cover this.
 
-`--cwd` defaults to the pane's working directory. It must be the worktree the issue belongs to.
-`herdr plugin dir tdi.worktree-from-linear` gives you `<plugin-dir>`.
-That process (the *issue host*) owns the pane while it runs. Picking an issue makes it show that issue. `q` or `Ctrl-C` quits it and gives the pane back to your shell. Your
-layout can start it for you as the pane's startup command.
-
-The plugin cannot ask a shell whether it is at a prompt. A shell inside its own `read` builtin has the same pid, process group, and name as an idle shell.
-Text sent there would silently answer that prompt. This plugin therefore never writes to a terminal at all. There is no
-command construction, no shell quoting and no `pane run` anywhere in it.
-
-Delivery also never changes your layout. It does not split, swap, move, resize or close
-anything. Everything else is reported and left alone:
-
-- The pane is not running an issue host: a shell, an agent, an editor, a command,
-  anything else. The message tells you the exact command to start one there.
-- The host that is running belongs to another checkout, or published incomplete identity.
-- The tab or pane label is missing, renamed, or matches more than one tab or pane.
-- The layout has not finished being applied within `issueSlotSettleMs`.
-- herdr could not be asked, answered something unreadable, or did not answer within
-  `issueSlotCommandMs`.
-
-In all of those cases, the worktree stays open with its layout unchanged.
-The plugin skips the issue view. A log line and bounded native notification say why.
-
-Invoking the action again for the same issue reuses the host.
-It leaves focus on the current pane and sends no second fetch.
-This requires three checks:
-
-- The pane's live foreground process is the host.
-- The published metadata identifies that live process.
-- The host checks the issue over its socket.
-
-Leftover metadata from a host that exited proves nothing on its own.
-
-#### How the picker reaches the host
-
-The host creates its own directory and unix socket.
-The directory uses mode `0700`. The socket uses mode `0600`. The host removes both when it exits.
-It publishes the socket path, pid, random instance token, and checkout digest as metadata on its pane. The picker reads
-those, checks them against the live foreground process, and sends one bounded request over
-that socket. A request carries a known operation and a checked issue identifier.
-It never carries a command, script, or environment. The host checks every field against itself before acting. It is local same-user IPC, not a network endpoint, and not a daemon. The host dies with its pane.
-Socket paths must fit native metadata’s 80-byte bound. The host uses a short random directory and basename.
-It refuses an overlong custom runtime path. The error tells you to shorten `TMPDIR` or `XDG_RUNTIME_DIR`.
+Delivery doesn't need a Linear key. It never types into a terminal and never runs
+`pane run`. When the workspace doesn't have a host, delivery runs the ensure steps and
+waits up to 10 s for the token. Otherwise it fails with a message. The worktree stays
+open with its layout unchanged.
 
 If Linear cannot be reached, the host keeps its last good details and shows an error.
-The host remains in the pane. You can still select an issue or press `q`.
+The host remains in the pane. You can still select an issue.
 
 In the full view, `glow` renders the description and comments as markdown at the pane's
 width, and a resize re-renders to fit. Without it (or when the pane's output is not a
 terminal), the same content prints as plain text. The plugin signals a renderer that exceeds five seconds.
-It prints the plain panel instead. The pane returns to reading `q`. No renderer outlives the pane's own
+It prints the plain panel instead. The pane reads keys again. No renderer outlives the pane's own
 process.
 
 ### The `[[panes]]` issue pane
 
 The older entrypoint (`bin/issue.js`, herdr pane id `issue`) still works.
 Herdr opens a pane and passes the identifier as `HERDR_WFP_ISSUE`.
-The pane renders the same view and holds until you close it. It owns no slot and publishes nothing.
+The pane renders the same view and holds until you close it. It doesn't publish a token.
 
 ## Sidebar issue label
 
@@ -540,6 +530,8 @@ node <plugin-dir>/bin/show.js --workspace WORKSPACE_ID --issue IC-72
 ```
 
 The explicit workspace must carry native checkout provenance.
-The command uses the same host delivery as `Show Linear issue here`.
+The command uses the same token delivery as `Show Linear issue here`.
+It doesn't need a Linear key.
+When the workspace doesn't have an Issue pane, it opens one, then delivers.
 It reports failure through its existing command line output.
-It does not create a pane or type a command into one.
+It doesn't type a command into a pane.
