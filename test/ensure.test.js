@@ -74,6 +74,7 @@ test('a stale Issue shell closes only when its label, the plugin root cwd and a 
     { pane_id: 'w9:p4', label: 'Issue / Utility', cwd: other, info: shell },
     { pane_id: 'w9:p5', label: 'Notes', cwd: root, info: shell },
     { pane_id: 'w9:p6', label: 'Issue', cwd: root, info: busy },
+    { pane_id: 'w9:p7', label: 'Issue', cwd: root, foreground_cwd: other, info: shell },
   ]);
   await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => null });
   const closed = fake.calls.filter((args) => args[1] === 'close').map((args) => args[2]);
