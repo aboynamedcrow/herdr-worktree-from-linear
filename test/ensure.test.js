@@ -42,7 +42,7 @@ test('a pane with the host token stops the open', async () => {
     { pane_id: 'w9:p1', label: 'Orchestrator', cwd: '/wt/bit-1', info: shell },
     { pane_id: 'w9:p3', label: 'Issue · BIT-1', cwd: '/plugin', tokens: { 'wfl-host': '1' }, info: shell },
   ]);
-  const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => false });
+  const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => null });
   assert.deepEqual(result, { status: 'present', paneId: 'w9:p3' });
   assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
 });
@@ -56,7 +56,7 @@ test('a pane that runs the host script without the token yet waits, then returns
   let clock = 0;
   const slept = [];
   const result = await ensureHost(WS, {
-    env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => false,
+    env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => null,
     now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; }, waitMs: 1000,
   });
   assert.deepEqual(result, { status: 'starting', paneId: 'w9:p3' });
@@ -74,7 +74,7 @@ test('a stale Issue shell closes only when its label, the plugin root cwd and a 
     { pane_id: 'w9:p5', label: 'Notes', cwd: root, info: shell },
     { pane_id: 'w9:p6', label: 'Issue', cwd: root, info: busy },
   ]);
-  await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
+  await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => null });
   const closed = fake.calls.filter((args) => args[1] === 'close').map((args) => args[2]);
   assert.deepEqual(closed, ['w9:p3']);
 });
@@ -84,7 +84,7 @@ test('the pane opens below the orchestrator with the workspace checkout, and the
   const fake = herdr([{ pane_id: 'w9:p1', label: 'Orchestrator · BIT-1', cwd: '/wt/bit-1', info: shell }]);
   // A Plus quick action that runs bin/show.js passes its own plugin ID in the environment.
   const env = { HOME: '/nowhere', HERDR_PLUGIN_ID: 'cloudmanic.herdr-plus' };
-  const result = await ensureHost(WS, { env, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
+  const result = await ensureHost(WS, { env, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => null });
   assert.deepEqual(result, { status: 'opened', paneId: 'w9:p9' });
   const open = fake.calls.find((args) => args[0] === 'plugin');
   assert.equal(open[open.indexOf('--plugin') + 1], 'tdi.worktree-from-linear');
@@ -113,4 +113,22 @@ exit 0
   const result = await ensureHost(WS, { env: { HOME: home, PATH: '/usr/bin:/bin', HERDR_WORKSPACE_ID: 'w1' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root });
   assert.deepEqual(result, { status: 'guarded' });
   assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close' || args[1] === 'resize'), false);
+});
+
+test('a guard check that exits with another code stops the open and states the reason', async (t) => {
+  const home = tempDir(t, 'wfl-home-');
+  const root = tempDir(t, 'wfl-root-');
+  mkdirSync(join(home, 'dot', 'bin'), { recursive: true });
+  writeFileSync(join(home, 'dot', 'bin', 'agent-service-env'), `#!/bin/sh
+echo 'MISSING LINEAR_KEY: agent-service-env run linear-ember' >&2
+exit 1
+`, { mode: 0o700 });
+  const fake = herdr([
+    { pane_id: 'w9:p1', label: 'Orchestrator', cwd: '/wt/bit-1', info: shell },
+    { pane_id: 'w9:p3', label: 'Issue', cwd: root, info: shell },
+  ], { checkout: root });
+  const result = await ensureHost(WS, { env: { HOME: home, PATH: '/usr/bin:/bin' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root });
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /guard check for w9 exited 1: MISSING LINEAR_KEY/);
+  assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
 });
