@@ -227,3 +227,21 @@ test('a host without every configured key name stays a follower and never takes 
   assert.equal(existsSync(join(dir, 'leader.json')), false);
   assert.deepEqual(linear.log, []);
 });
+
+test('a keyless follower shows a hint while no keyed host leads', async (t) => {
+  const dir = sharedDir(t);
+  const cfg = mkdtempSync(join(tmpdir(), 'wfl-fetcher-cfg-'));
+  t.after(() => rmSync(cfg, { recursive: true, force: true }));
+  writeFileSync(join(cfg, 'config.json'), JSON.stringify({ linearApiKeyEnvDefault: 'KEY_EMBER' }));
+  const clock = { time: 1000 };
+  const fetcher = createSharedFetcher({
+    configDir: cfg, checkout: '/worktree', env: {}, dir, pid: 41, instance: 'i41',
+    now: () => clock.time, alive: () => true, watch: () => null,
+  });
+  t.after(() => fetcher.close());
+  await fetcher.step(true);
+  assert.match(fetcher.hint(), /doesn't have every key/);
+  writeFileSync(join(dir, 'leader.json'), JSON.stringify({ pid: 42, instance: 'i42', beat: clock.time }));
+  await fetcher.step(true);
+  assert.equal(fetcher.hint(), '');
+});

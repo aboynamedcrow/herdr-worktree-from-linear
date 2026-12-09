@@ -411,7 +411,8 @@ shows `Fetcher: private, <reason>`.
 
 A host that doesn't have every configured key name in its environment stays a
 follower. It never takes the lock. A `linearApiKey` in `config.json` counts as every
-key. `test/fetcher.test.js` covers this.
+key. When no keyed host leads, the error line of such a host says that the pane
+doesn't have every key. `test/fetcher.test.js` covers this.
 
 | File | Writer | Content |
 |---|---|---|
