@@ -65,9 +65,12 @@ test('a stale Issue shell closes only when its label, the plugin root cwd and a 
 test('the pane opens below the orchestrator with the workspace checkout, and the split moves', async (t) => {
   const root = tempDir(t, 'wfl-root-');
   const fake = herdr([{ pane_id: 'w9:p1', label: 'Orchestrator · BIT-1', cwd: '/wt/bit-1', info: shell }]);
-  const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
+  // A Plus quick action that runs bin/show.js passes its own plugin ID in the environment.
+  const env = { HOME: '/nowhere', HERDR_PLUGIN_ID: 'cloudmanic.herdr-plus' };
+  const result = await ensureHost(WS, { env, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
   assert.deepEqual(result, { status: 'opened', paneId: 'w9:p9' });
   const open = fake.calls.find((args) => args[0] === 'plugin');
+  assert.equal(open[open.indexOf('--plugin') + 1], 'tdi.worktree-from-linear');
   assert.equal(open[open.indexOf('--entrypoint') + 1], 'host');
   assert.equal(open[open.indexOf('--target-pane') + 1], 'w9:p1');
   assert.equal(open[open.indexOf('--direction') + 1], 'down');
