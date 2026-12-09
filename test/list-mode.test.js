@@ -296,6 +296,14 @@ test('a wfl-show token selects that issue once and the host clears the token', a
   assert.equal(h.mode.view().selected, 'IC-9');
 });
 
+test('a second close clears the host token only once', () => {
+  const clears = [];
+  const h = host({ linear: linearFake({}), clock: clockAt(), writeTokens: (_set, clear) => { clears.push(clear); return { ok: true }; } });
+  h.mode.close();
+  h.mode.close();
+  assert.deepEqual(clears, [['wfl-host']]);
+});
+
 test('a failed refresh keeps the last good issue data and shows one error without the key', async () => {
   const clock = clockAt();
   let failure = null;
