@@ -118,18 +118,21 @@ function sharedDir(t) {
 
 // One host: a list mode over its own fetcher. `dir: null` is the private fetcher; a
 // directory makes it one of the hosts that share it.
+const hostedPane = async (paneId) => ({ ok: true, pane: { pane_id: paneId, tokens: { 'wfl-host': '1' } } });
+
 function host({ linear, clock, dir = null, pid = 11, live = new Set([11, 12]), initial = ids, herdr = herdrFake(),
-  paneId = 'w9:p2', load = () => ({ linearApiKey: 'secret' }) } = {}) {
+  paneId = 'w9:p2', load = () => ({ linearApiKey: 'secret' }), readPane = hostedPane, writeTokens = () => ({ ok: true }) } = {}) {
   let next = [...initial];
   let gitFailure = null;
   const views = [];
   const fetcher = createSharedFetcher({
-    configDir: '/cfg', checkout: `/worktree-${pid}`, env: {}, dir, pid, instance: `i${pid}`,
+    configDir: '/cfg', checkout: `/worktree-${pid}`, env: { LINEAR_API_KEY: 'test-key' }, dir, pid, instance: `i${pid}`,
     now: () => clock.time, alive: (value) => live.has(value), watch: () => null,
     fetchFn: linear.fetchFn, load,
   });
   const mode = createListMode({
-    checkout: `/worktree-${pid}`, configDir: '/cfg', paneId, herdrBin: 'herdr', exec: herdr.exec,
+    checkout: `/worktree-${pid}`, configDir: '/cfg', paneId, herdrBin: 'herdr', exec: herdr.exec, env: {},
+    readPane, writeTokens,
     read: () => { if (gitFailure) throw new Error(gitFailure); return [...next]; },
     now: () => clock.time, fetcher, onUpdate: (view) => views.push(view),
   });
@@ -265,6 +268,32 @@ test('selection stops at both ends and delivery lasts until the list changes', a
   await h.mode.poll();
   assert.equal(h.mode.view().selected, 'IC-1');
   assert.equal(h.mode.view().override, null);
+});
+
+test('a wfl-show token selects that issue once and the host clears the token', async () => {
+  const clock = clockAt();
+  const linear = linearFake(fixtureFor(['IC-1', 'IC-9']));
+  const tokens = { 'wfl-show': 'IC-9' };
+  const writes = [];
+  const h = host({
+    linear, clock, initial: ['IC-1'],
+    readPane: async (paneId) => ({ ok: true, pane: { pane_id: paneId, tokens: { ...tokens } } }),
+    writeTokens: (set, clear) => {
+      writes.push([set, clear]);
+      Object.assign(tokens, set);
+      for (const name of clear) delete tokens[name];
+      return { ok: true };
+    },
+  });
+  await h.mode.poll();
+  assert.equal(h.mode.view().selected, 'IC-9');
+  assert.equal(h.mode.view().issues.get('IC-9').title, 'Title IC-9');
+  assert.equal('wfl-show' in tokens, false);
+  assert.equal(tokens['wfl-host'], '1', 'a pane without the host token gets it again');
+  const before = writes.length;
+  await h.mode.poll();
+  assert.equal(writes.length, before, 'a later poll writes nothing');
+  assert.equal(h.mode.view().selected, 'IC-9');
 });
 
 test('a failed refresh keeps the last good issue data and shows one error without the key', async () => {
@@ -460,7 +489,7 @@ test('the list renders zero, one, and four issues with a marker and narrow title
   assert.equal(formatIssueList(empty), '');
   const one = { ...empty, ids: ['IC-1'], selected: 'IC-1', issues: new Map([['IC-1', { identifier: 'IC-1', title: 'One', stateName: 'Todo' }]]) };
   assert.match(formatIssueList(one), /▸ IC-1  Todo  One/);
-  assert.match(formatIssueList(one), /r refresh · q shell/);
+  assert.match(formatIssueList(one), /r refresh\n/);
   const many = { ...one, ids, issues: new Map(ids.map((id) => [id, { identifier: id, title: 'A title longer than this narrow pane', stateName: 'Todo' }])) };
   const list = formatIssueList(many, 28);
   assert.equal(list.split('\n').filter((row) => /IC-[124]|HSYS-3/.test(row)).length >= 4, true);

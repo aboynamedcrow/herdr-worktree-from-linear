@@ -13,6 +13,5 @@
   "popupWidth": "80%",
   "popupHeight": "70%",
   "showIssueDetails": true,
-  "issueTabLabel": "Work",
-  "issuePaneLabel": "Issue"
+  "issueTabLabel": "Work"
 }

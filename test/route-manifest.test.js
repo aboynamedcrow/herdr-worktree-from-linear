@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test('all actions and panes load both routes without a login shell', (t) => {
+test('keyed actions and panes load both routes without a login shell, and ensure-host stays keyless', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'linear-route-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, 'dot', 'bin'), { recursive: true });
@@ -27,8 +27,12 @@ printf '%s\\n' "$@"
 `, { mode: 0o700 });
   const manifest = readFileSync(new URL('../herdr-plugin.toml', import.meta.url), 'utf8');
   const commands = [...manifest.matchAll(/^command = (.+)$/gm)].map((m) => JSON.parse(m[1]));
-  assert.equal(commands.length, 5);
-  for (const command of commands) {
+  const keyed = commands.filter((command) => command[0] === 'sh');
+  const keyless = commands.filter((command) => command[0] !== 'sh');
+  assert.equal(keyed.length, 6);
+  assert.deepEqual(keyless.map((command) => command.slice(0, 2)), [['node', 'bin/ensure-host.js'], ['node', 'bin/ensure-host.js']]);
+  for (const command of keyless) assert.equal(command.join(' ').includes('agent-service-env'), false);
+  for (const command of keyed) {
     assert.deepEqual(command.slice(0, 2), ['sh', '-c']);
     const result = spawnSync(command[0], command.slice(1), {
       cwd: new URL('..', import.meta.url),
