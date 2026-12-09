@@ -8,6 +8,19 @@ import { ensureHost, listWorkspaceIds } from '../lib/ensure.js';
 
 const USAGE = 'usage: node bin/ensure-host.js [--workspace ID | --all]';
 
+function describe(result, settings) {
+  switch (result.status) {
+    case 'present': return `the Issue pane is ${result.paneId}`;
+    case 'starting': return `the Issue pane ${result.paneId} is starting`;
+    case 'opened': return `opened the Issue pane ${result.paneId}`;
+    case 'guarded': return "this task reads Linear through task-act, so it doesn't get an Issue pane";
+    case 'no-tab': return settings.issueTabLabel
+      ? `the workspace doesn't have a tab whose label starts with ${settings.issueTabLabel}`
+      : 'the plugin config in HERDR_PLUGIN_CONFIG_DIR doesn\'t set issueTabLabel';
+    default: return `the Issue pane didn't open: ${result.error}`;
+  }
+}
+
 export async function main({ argv = process.argv.slice(2), env = process.env, ensure = ensureHost,
   list = listWorkspaceIds, log = (line) => process.stderr.write(`${line}\n`) } = {}) {
   let ids;
@@ -22,12 +35,8 @@ export async function main({ argv = process.argv.slice(2), env = process.env, en
   let failed = false;
   for (const id of ids) {
     const result = await ensure(id, { env, settings });
-    if (result.status === 'failed') {
-      failed = true;
-      log(`worktree-from-linear: Issue pane for ${id}: ${result.error}`);
-    } else if (result.status === 'guarded') {
-      log(`worktree-from-linear: ${id} reads Linear through task-act, so it doesn't get an Issue pane`);
-    }
+    if (result.status === 'failed') failed = true;
+    log(`worktree-from-linear: ${id}: ${describe(result, settings)}`);
   }
   return failed ? 1 : 0;
 }
