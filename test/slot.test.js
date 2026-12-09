@@ -82,3 +82,23 @@ test('readWorktreeWorkspace demands an absolute checkout path from the reply', (
   } });
   assert.equal(readWorktreeWorkspace(nested).checkoutPath, CHECKOUT);
 });
+
+test('a delivery runs the ensure steps again until Plus names the Crew tab', async () => {
+  let hosted = false;
+  const exec = (cmd, args) => {
+    if (args[0] === 'pane' && args[1] === 'list') {
+      const panes = hosted ? [pane({ pane_id: 'w9:p9', tokens: { 'wfl-host': '1' } })] : [];
+      return { status: 0, stdout: JSON.stringify({ result: { type: 'pane_list', panes } }), stderr: '' };
+    }
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const results = [{ status: 'no-tab' }, { status: 'no-tab' }, { status: 'opened', paneId: 'w9:p9' }];
+  let clock = 0;
+  const result = await deliverToHost(WS, 'BIT-1', {
+    env: {}, exec, settings: { issueTabLabel: 'Crew' },
+    ensure: async () => { const next = results.shift(); hosted = next.status === 'opened'; return next; },
+    now: () => clock, sleep: async (ms) => { clock += ms; }, waitMs: 10000, pollMs: 500,
+  });
+  assert.deepEqual(result, { ok: true, paneId: 'w9:p9' });
+  assert.equal(results.length, 0);
+});

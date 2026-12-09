@@ -474,7 +474,9 @@ When `wfl-show` is set, the host clears it and selects that ID.
 
 Delivery doesn't need a Linear key. It never types into a terminal and never runs
 `pane run`. When the workspace doesn't have a host, delivery runs the ensure steps and
-waits up to 10 s for the token. Otherwise it fails with a message. The worktree stays
+waits up to 10 s for the token. A new worktree can get its `issueTabLabel` tab after
+the first try. In that time, delivery runs the ensure steps again every 0.5 s.
+Otherwise it fails with a message. The worktree stays
 open with its layout unchanged.
 
 If Linear cannot be reached, the host keeps its last good details and shows an error.
