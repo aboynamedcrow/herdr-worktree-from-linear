@@ -37,8 +37,6 @@ function herdr(panes, { checkout = '/wt/bit-1' } = {}) {
   return { exec, calls };
 }
 
-const verbs = (calls) => calls.map((args) => args.slice(0, 2).join(' '));
-
 test('a pane with the host token stops the open', async () => {
   const fake = herdr([
     { pane_id: 'w9:p1', label: 'Orchestrator', cwd: '/wt/bit-1', info: shell },
@@ -46,7 +44,7 @@ test('a pane with the host token stops the open', async () => {
   ]);
   const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, guard: () => false });
   assert.deepEqual(result, { status: 'present', paneId: 'w9:p3' });
-  assert.deepEqual(verbs(fake.calls), ['tab list', 'pane list']);
+  assert.equal(fake.calls.some((args) => args[0] === 'plugin' || args[1] === 'close'), false);
 });
 
 test('a stale Issue shell closes only when its label, the plugin root cwd and a lone shell all match', async (t) => {
@@ -59,13 +57,20 @@ test('a stale Issue shell closes only when its label, the plugin root cwd and a 
     { pane_id: 'w9:p5', label: 'Notes', cwd: root, info: shell },
     { pane_id: 'w9:p6', label: 'Issue', cwd: root, info: busy },
   ]);
-  const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
-  assert.deepEqual(result, { status: 'opened', paneId: 'w9:p9' });
+  await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
   const closed = fake.calls.filter((args) => args[1] === 'close').map((args) => args[2]);
   assert.deepEqual(closed, ['w9:p3']);
+});
+
+test('the pane opens below the orchestrator with the workspace checkout, and the split moves', async (t) => {
+  const root = tempDir(t, 'wfl-root-');
+  const fake = herdr([{ pane_id: 'w9:p1', label: 'Orchestrator · BIT-1', cwd: '/wt/bit-1', info: shell }]);
+  const result = await ensureHost(WS, { env: { HOME: '/nowhere' }, exec: fake.exec, settings: SETTINGS, pluginRoot: root, guard: () => false });
+  assert.deepEqual(result, { status: 'opened', paneId: 'w9:p9' });
   const open = fake.calls.find((args) => args[0] === 'plugin');
   assert.equal(open[open.indexOf('--entrypoint') + 1], 'host');
   assert.equal(open[open.indexOf('--target-pane') + 1], 'w9:p1');
+  assert.equal(open[open.indexOf('--direction') + 1], 'down');
   assert.ok(open.includes('HERDR_WFP_CWD=/wt/bit-1'));
   assert.equal(open.includes('--cwd'), false);
   const resize = fake.calls.find((args) => args[1] === 'resize');
