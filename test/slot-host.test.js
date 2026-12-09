@@ -118,7 +118,7 @@ test('null selection stops the full render and returns to ready text', async (t)
   assert.equal(view.events.length, 2);
 });
 
-for (const exitKey of [0x1b, 0x0d]) {
+for (const exitKey of [0x1b, 0x0d, 0x71]) {
   for (const loading of [false, true]) {
     test(`key ${exitKey} leaves the switched full view with loading=${loading}`, async (t) => {
       const view = await fakeHostView(t);
@@ -302,6 +302,26 @@ test('full view keeps list keys and shows changes after Enter or Esc', async (t)
   assert.equal(readFileSync(openLog, 'utf8').trim(), 'https://linear.app/a/issue/IC-1');
   host.type('\x1b');
   assert.ok(await until(() => screen().includes('▸ IC-1') && screen().includes('IC-3') && !screen().includes('IC-2')), host.out());
+  host.stop();
+  assert.deepEqual(await host.exit, { code: 0, signal: null }, host.out() + host.err());
+});
+
+test('q in the list prints the close hint and the host keeps running', async (t) => {
+  if (!ptyAvailable()) return t.skip('python3 pty module unavailable');
+  const stub = stubHerdr(t);
+  const configDir = tempDir(t, 'wfl-e2e-cfg-');
+  writeFileSync(join(configDir, 'config.json'), JSON.stringify({ linearApiKeyEnvByTeam: { IC: 'KEY_IC' } }));
+  const { checkout } = issueCheckout(t, ['IC-1']);
+  const host = hostProcess(t, {
+    configDir, checkout, herdrBin: stub.bin, keepStdin: true,
+    api: fakeLinear([{ identifier: 'IC-1', title: 'Alpha', url: 'https://linear.app/a/issue/IC-1' }]),
+  });
+  assert.ok(await until(() => lastScreen(host.out()).includes('▸ IC-1')), host.out() + host.err());
+  assert.ok(await until(() => host.hostPid()), host.err());
+  host.type('q');
+  assert.ok(await until(() => host.out().includes('This pane stays open. Close it with the Herdr pane close key.')), host.out());
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  assert.doesNotThrow(() => process.kill(host.hostPid(), 0), 'the host is still running');
   host.stop();
   assert.deepEqual(await host.exit, { code: 0, signal: null }, host.out() + host.err());
 });
