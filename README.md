@@ -341,6 +341,7 @@ The plugin owns one Issue pane in each task workspace. The pane runs the issue h
 
   The plugin never closes another pane.
 - The plugin doesn't open a pane in a workspace that `agent-service-env` guards. Such a task reads Linear through `task-act`.
+  A guard check that times out, or exits with a code other than 0 or 3, also stops the open. The plugin prints the reason.
 - The pane opens as a split below the orchestrator pane, in the tab whose label starts with `issueTabLabel`.
   It doesn't take focus. The plugin then makes it 25% smaller.
 - The plugin sets `HERDR_WFP_CWD` in the pane to the workspace checkout. The host reads its issue list from that checkout.
