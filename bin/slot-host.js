@@ -42,6 +42,7 @@ export async function main({
   open = openInLinear,
   output = process.stdout,
 } = {}) {
+  const startedAt = Date.now();
   const context = resolveHostContext(env);
   if (!context.ok) {
     process.stderr.write(`${context.error}\n`);
@@ -106,7 +107,7 @@ export async function main({
     listOptions: {
       herdrBin,
       env,
-      onAuthFailure: () => { if (claimAuthRestart(env.HERDR_PLUGIN_STATE_DIR)) restart(); },
+      onAuthFailure: () => { if (claimAuthRestart(env.HERDR_PLUGIN_STATE_DIR, { now: Date.now(), startedAt })) restart(); },
     },
   });
   install(() => host.close());

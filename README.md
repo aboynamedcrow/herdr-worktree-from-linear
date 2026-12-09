@@ -352,7 +352,9 @@ Only the `host` entry runs inside it. `test/route-manifest.test.js` covers this.
 The `host` entry runs in a loop. Exit code 75 starts the host again. The host exits with 75 in two cases:
 
 - Its code changes on disk. The host checks every 60 s.
-- Linear answers 401. This restart happens at most once per 10 min for each plugin state directory.
+- Linear answers 401. The host writes a restart stamp in the plugin state directory, at most once per 10 min.
+  A host that started before the last stamp has the old key. On its next 401 it restarts once and doesn't write a stamp.
+  `test/host.test.js` covers this rule.
 
 The loop restart is `untested` in a native pane.
 
